@@ -1,9 +1,32 @@
 # Design: Tier 1 gating for MLflow GenAI evaluation
 
-**Status:** Proposed
+**Status:** Proposed for maintainer review
 **Author:** Debu Sinha (@debu-sinha)
 **Issue:** [mlflow/mlflow#20827](https://github.com/mlflow/mlflow/issues/20827) (Phase 2)
-**Related PR:** Phase 1 work in [#22571](https://github.com/mlflow/mlflow/pull/22571) (merged) and [#22542](https://github.com/mlflow/mlflow/pull/22542) (in review)
+
+## December 14 revision
+
+The June proposal assigned `Feedback(value=False)` to each judge skipped by a gate. That would count a judge that never ran as a failed judgment. Eshaan Jain identified the denominator problem and distinguished structural failures from ordinary policy violations. Contributor `ravismash` is implementing a count per feedback name for explicit null feedback without an error. [Discussion of gating and abstention](https://github.com/mlflow/mlflow/issues/20827#issuecomment-7326212594) · [Abstention count PR](https://github.com/mlflow/mlflow/pull/28492)
+
+| What happened to one row | What the runner should record |
+| --- | --- |
+| A gate evaluated its input and failed a structural prerequisite | Keep the gate's own failed assessment. For each dependent judge that did not run, record the scorer name, row or trace reference, gate name and skip reason as execution metadata. Exclude that judge from its score denominator. |
+| A scorer ran and the required evidence was absent | Record an abstention for that scorer. A missing document total is one example. Reporting the per-scorer abstention count is a separate proposal. |
+| A prediction or an invoked scorer raised | Retain the error at its origin. Any downstream scorer prevented from running has no observed score. |
+| A judge ran and returned a failing judgment | Include its score in the judge's aggregate. |
+
+Report how often each judge was invoked, how many observed scores entered its mean and how often the runner skipped it. When the gating policy differs between runs, the means describe different subsets of rows. A failed policy check such as a missing disclaimer still leaves an answer available for correctness scoring. Only skip a judge whose stated input requirement the row failed. If a single gate controls all remaining judges in an initial implementation, all of them must share that prerequisite.
+
+On MLflow master at `827f9c5`, local SQLite-backed `mlflow.genai.evaluate()` runs compared two repository package manifests. One declared an Apache-2.0 license and the other omitted the license field. On the latter row a scorer returning bare `None` left no assessment, while a scorer returning `Feedback(value=None, rationale=...)` persisted the rationale. Both means were 1.0 on the single observed license. A separate presence check that returned False for the missing field averaged 0.5 across both rows. The run with only the two optional scorers passed despite the missing verdict. A separate strict field lookup recorded a scorer error. Absence of an assessment alone therefore cannot identify which judges the runner skipped. [Input with a declared license](https://github.com/mlflow/mlflow/blob/827f9c5a5b883487c387f6901027cee46c15ff50/libs/typescript/core/package.json) · [Input without a license field](https://github.com/mlflow/mlflow/blob/827f9c5a5b883487c387f6901027cee46c15ff50/docs/package.json)
+
+The open design question is where MLflow should persist the per-judge skip record so consumers can distinguish it from an abstention and recover coverage. Gate exceptions also need an explicit scheduling policy while retaining their error outcome. Three rule-based scorers landed in [#22571](https://github.com/mlflow/mlflow/pull/22571). [#22542](https://github.com/mlflow/mlflow/pull/22542) closed without merging. Agreement on the result contract is the next step before a Phase 2 implementation.
+
+The June cost example assumes 1,000 rows, five calls per row and $0.01 per call. Skipping all five calls on 200 rows saves $10 of a hypothetical $50. Actual savings depend on which judges each gate can skip.
+
+<details>
+<summary>June 11 proposal and diagrams, retained for discussion history</summary>
+
+The December revision supersedes the June score representation, prerequisite and cost assumptions below.
 
 ## Goals
 
@@ -248,3 +271,5 @@ At 20 structural failure rates ranging up to 50%, savings scale to $25/run.
 ```
 
 The issue's $100 number assumes 5 LLM judges at $0.02/call across the worst-case row population, which matches GPT-4 pricing in regulated-domain evals.
+
+</details>
